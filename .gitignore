@@ -1,0 +1,13 @@
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+vendor/
+data/*.db
+data/*.db-wal
+data/*.db-shm
+.env
