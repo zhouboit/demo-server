@@ -12,7 +12,7 @@ type ServiceHandler struct {
 	nodeSvc *service.NodeService
 }
 
-func NewServiceHandler(nodeSvc *service.NodeService) *ServiceHandler {
+func newServiceHandler(nodeSvc *service.NodeService) *ServiceHandler {
 	return &ServiceHandler{nodeSvc: nodeSvc}
 }
 

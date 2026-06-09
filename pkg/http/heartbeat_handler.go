@@ -16,7 +16,7 @@ type HeartbeatHandler struct {
 	nodeSvc      *service.NodeService
 }
 
-func NewHeartbeatHandler(heartbeatSvc *service.HeartbeatService, nodeSvc *service.NodeService) *HeartbeatHandler {
+func newHeartbeatHandler(heartbeatSvc *service.HeartbeatService, nodeSvc *service.NodeService) *HeartbeatHandler {
 	return &HeartbeatHandler{heartbeatSvc: heartbeatSvc, nodeSvc: nodeSvc}
 }
 

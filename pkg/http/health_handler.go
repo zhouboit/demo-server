@@ -3,7 +3,6 @@ package http
 import (
 	"net/http"
 
-	"github.com/bozhou/dome-server/pkg/api"
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
@@ -12,7 +11,7 @@ type HealthHandler struct {
 	db *gorm.DB
 }
 
-func NewHealthHandler(db *gorm.DB) *HealthHandler {
+func newHealthHandler(db *gorm.DB) *HealthHandler {
 	return &HealthHandler{db: db}
 }
 
@@ -43,5 +42,3 @@ func (h *HealthHandler) HealthCheck(c *gin.Context) {
 	})
 }
 
-// unused import removed — using c.JSON directly for health check
-var _ = api.SuccessResponse

@@ -1,14 +1,24 @@
 package http
 
 import (
+	"context"
+	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/bozhou/dome-server/internal/config"
+	"github.com/bozhou/dome-server/pkg/service"
 	"github.com/gin-gonic/gin"
 	"github.com/sirupsen/logrus"
+	"gorm.io/gorm"
 )
 
-func NewHTTPServer(cfg *config.Config, healthHandler *HealthHandler, heartbeatHandler *HeartbeatHandler, serviceHandler *ServiceHandler, logger *logrus.Logger) *gin.Engine {
+type Server struct {
+	httpServer *http.Server
+	logger     *logrus.Logger
+}
+
+func NewServer(cfg *config.Config, db *gorm.DB, svc *service.Services, logger *logrus.Logger) *Server {
 	if cfg.Log.Level == "debug" {
 		gin.SetMode(gin.DebugMode)
 	} else {
@@ -20,15 +30,37 @@ func NewHTTPServer(cfg *config.Config, healthHandler *HealthHandler, heartbeatHa
 
 	v1 := engine.Group("/api/v1")
 	{
-		v1.GET("/health", healthHandler.HealthCheck)
-		v1.POST("/heartbeat", heartbeatHandler.ReportHeartbeat)
-		v1.GET("/heartbeat/:service_id/latest", heartbeatHandler.GetLatestHeartbeat)
-		v1.GET("/heartbeat/:service_id/history", heartbeatHandler.GetHeartbeatHistory)
-		v1.GET("/services", serviceHandler.ListServices)
-		v1.GET("/services/:service_id", serviceHandler.GetServiceStatus)
+		hh := newHealthHandler(db)
+		bh := newHeartbeatHandler(svc.Heartbeat, svc.Node)
+		sh := newServiceHandler(svc.Node)
+
+		v1.GET("/health", hh.HealthCheck)
+		v1.POST("/heartbeat", bh.ReportHeartbeat)
+		v1.GET("/heartbeat/:service_id/latest", bh.GetLatestHeartbeat)
+		v1.GET("/heartbeat/:service_id/history", bh.GetHeartbeatHistory)
+		v1.GET("/services", sh.ListServices)
+		v1.GET("/services/:service_id", sh.GetServiceStatus)
 	}
 
-	return engine
+	return &Server{
+		httpServer: &http.Server{
+			Addr:    fmt.Sprintf(":%d", cfg.HTTP.Port),
+			Handler: engine,
+		},
+		logger: logger,
+	}
+}
+
+func (s *Server) Start() error {
+	s.logger.Infof("HTTP server listening on %s", s.httpServer.Addr)
+	if err := s.httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		return err
+	}
+	return nil
+}
+
+func (s *Server) Shutdown(ctx context.Context) error {
+	return s.httpServer.Shutdown(ctx)
 }
 
 func loggingMiddleware(logger *logrus.Logger) gin.HandlerFunc {

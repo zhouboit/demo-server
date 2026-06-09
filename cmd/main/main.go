@@ -3,20 +3,18 @@ package main
 import (
 	"context"
 	"fmt"
-	"net"
-	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	grpcserver "github.com/bozhou/dome-server/pkg/grpc"
+	httpserver "github.com/bozhou/dome-server/pkg/http"
 	"github.com/bozhou/dome-server/pkg/service"
 
 	"github.com/bozhou/dome-server/internal/config"
 	"github.com/bozhou/dome-server/internal/db"
 	"github.com/bozhou/dome-server/internal/logger"
-	httpserver "github.com/bozhou/dome-server/pkg/http"
 )
 
 func main() {
@@ -30,10 +28,8 @@ func main() {
 		Level:  cfg.Log.Level,
 		Format: cfg.Log.Format,
 	})
-
 	log.WithFields(map[string]interface{}{
-		"name":    cfg.App.Name,
-		"version": cfg.App.Version,
+		"name": cfg.App.Name, "version": cfg.App.Version,
 	}).Info("Starting application")
 
 	database, err := db.InitDatabase(cfg, log)
@@ -41,65 +37,38 @@ func main() {
 		log.Fatalf("Failed to initialize database: %v", err)
 	}
 
-	// Repositories
-	heartbeatRepo := service.NewHeartbeatRepository(database)
-	nodeRepo := service.NewServiceNodeRepository(database)
+	svc := service.NewServices(database, log)
 
-	// Services
-	heartbeatSvc := service.NewHeartbeatService(heartbeatRepo, nodeRepo, log)
-	nodeSvc := service.NewNodeService(nodeRepo, log)
-
-	// Background cleanup routine
 	cleanupCtx, cleanupCancel := context.WithCancel(context.Background())
 	defer cleanupCancel()
-	go nodeSvc.StartCleanupRoutine(cleanupCtx, 60*time.Second)
+	svc.StartCleanup(cleanupCtx)
 
-	// gRPC server
-	grpcSrv := grpcserver.NewGRPCServer(heartbeatSvc, nodeSvc, log)
-	grpcLis, err := net.Listen("tcp", fmt.Sprintf(":%d", cfg.GRPC.Port))
+	grpcSrv, err := grpcserver.NewServer(cfg.GRPC.Port, svc.Heartbeat, svc.Node, log)
 	if err != nil {
-		log.Fatalf("Failed to listen on gRPC port: %v", err)
+		log.Fatalf("Failed to create gRPC server: %v", err)
 	}
-	go func() {
-		log.Infof("gRPC server listening on :%d", cfg.GRPC.Port)
-		if err := grpcSrv.Serve(grpcLis); err != nil {
-			log.Errorf("gRPC server error: %v", err)
-		}
-	}()
+	go grpcSrv.Start()
 
-	// HTTP server
-	healthHandler := httpserver.NewHealthHandler(database)
-	heartbeatHandler := httpserver.NewHeartbeatHandler(heartbeatSvc, nodeSvc)
-	serviceHandler := httpserver.NewServiceHandler(nodeSvc)
-	httpEngine := httpserver.NewHTTPServer(cfg, healthHandler, heartbeatHandler, serviceHandler, log)
-
-	httpSrv := &http.Server{
-		Addr:    fmt.Sprintf(":%d", cfg.HTTP.Port),
-		Handler: httpEngine,
-	}
+	httpSrv := httpserver.NewServer(cfg, database, svc, log)
 	go func() {
-		log.Infof("HTTP server listening on :%d", cfg.HTTP.Port)
-		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := httpSrv.Start(); err != nil {
 			log.Errorf("HTTP server error: %v", err)
 		}
 	}()
 
-	// Graceful shutdown
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	sig := <-quit
 	log.Infof("Received signal: %v, shutting down...", sig)
 
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer shutdownCancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
 
 	cleanupCancel()
-
-	httpSrv.Shutdown(shutdownCtx)
+	httpSrv.Shutdown(ctx)
 	grpcSrv.GracefulStop()
 
-	sqlDB, _ := database.DB()
-	if sqlDB != nil {
+	if sqlDB, _ := database.DB(); sqlDB != nil {
 		sqlDB.Close()
 	}
 
